@@ -72,6 +72,26 @@
         </div>
       </div>
 
+      {% set opponent = match.requesting_team if match.post.team_id == current_user.team.id else match.post.team %}
+
+        {% if opponent.captain and opponent.captain.phone %}
+          <div class="captain-contact-box">
+            <span class="contact-label">
+              <i class="fa-solid fa-phone"></i>
+              {{ opponent.name }} Captain: <strong>{{ opponent.captain.phone }}</strong>
+            </span>
+            <div class="contact-actions">
+              <a href="tel:{{ opponent.captain.phone }}" class="btn-contact btn-call">Call</a>
+              <a href="https://wa.me/{{ opponent.captain.phone | replace('+', '') | replace(' ', '') }}"
+                 target="_blank"
+                 rel="noopener"
+                 class="btn-contact btn-whatsapp">
+                WhatsApp
+              </a>
+            </div>
+          </div>
+        {% endif %}
+
       <h4>
         {{ current_user.team.name }} vs
         {% if match.requesting_team_id == current_user.team.id %}

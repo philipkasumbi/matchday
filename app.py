@@ -7,6 +7,7 @@ import os
 from dotenv import load_dotenv
 from datetime import datetime,date
 from sqlalchemy import or_,select,func
+from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 
 app = Flask(__name__)
 
@@ -109,6 +110,19 @@ class Match(db.Model):
     request = db.relationship("MatchRequest", backref=db.backref("match", uselist=False))
     home_team = db.relationship("Team", foreign_keys=[home_team_id])
     away_team = db.relationship("Team", foreign_keys=[away_team_id])
+
+def generate_reset_token(phone):
+    serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
+    return serializer.dumps(phone, salt="password-reset-salt")
+
+
+def verify_reset_token(token, max_age=1800):
+    serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
+    try:
+        phone = serializer.loads(token, salt="password-reset-salt", max_age=max_age)
+    except (SignatureExpired, BadSignature):
+        return None
+    return phone
 
 
 def has_match_on_date(team_id, target_dt):
@@ -245,6 +259,68 @@ def login():
 
 
     return render_template("login.html")
+
+# Reset password 
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if current_user.is_authenticated:
+        return redirect(url_for("home"))
+
+    if request.method == "POST":
+        phone_number = request.form.get("phone_number", "").strip()
+        team_name = request.form.get("team_name", "").strip()
+        # home_area = request.form.get("home_area", "").strip()
+
+        user = User.query.filter_by(phone=phone_number).first()
+
+        if (
+            user
+            and user.team
+            and user.team.name.strip().lower() == team_name.lower()
+            # and user.team.home_area.strip().lower() == home_area.lower()
+        ):
+            token = generate_reset_token(user.phone)
+            return redirect(url_for("reset_password", token=token))
+
+        flash("Details did not match our records. Check your phone number and team name.", "error")
+        return redirect(url_for("forgot_password"))
+
+    return render_template("forgot_password.html")
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    if current_user.is_authenticated:
+        return redirect(url_for("home"))
+
+    phone_number = verify_reset_token(token)
+    if not phone_number:
+        flash("That reset link is invalid or has expired.", "error")
+        return redirect(url_for("forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if len(password) < 6:
+            flash("Password must be at least 6 characters long.", "error")
+            return render_template("reset_password.html", token=token)
+
+        if password != confirm_password:
+            flash("Passwords do not match.", "error")
+            return render_template("reset_password.html", token=token)
+
+        user = User.query.filter_by(phone=phone_number).first()
+        if not user:
+            flash("Account not found.", "error")
+            return redirect(url_for("register"))
+
+        user.password_hash = generate_password_hash(password)
+        db.session.commit()
+
+        flash("Password updated! You can now log in with your new password.", "success")
+        return redirect(url_for("login"))
+
+    return render_template("reset_password.html", token=token)
 
 
 @app.route('/search')
@@ -567,7 +643,7 @@ def history():
     stmt = (
         select(Match)
         .where(
-            Match.match_date < today,
+            func.date(Match.match_date) < today,
             or_(
                 Match.home_team_id == current_user.team.id,
                 Match.away_team_id == current_user.team.id
@@ -575,6 +651,7 @@ def history():
         )
         .order_by(Match.match_date.desc())
     )
+
     past_matches = db.session.execute(stmt).scalars().all()
 
     return render_template("history.html", past_matches=past_matches)

@@ -44,7 +44,7 @@
   <form method="GET" action="{{ url_for('search_teams') }}" class="team-search-bar">
     <input type="text" name="q" value="{{ query or '' }}" placeholder="Search team name or area...">
     <div class="search-actions">
-      <button type="submit" class="btn-primary">Search</button>
+      <button type="submit" class="btn-simple-auth">Search</button>
       {% if query %}
         <a href="{{ url_for('search_teams') }}" class="btn-reset">Clear</a>
       {% endif %}
