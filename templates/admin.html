@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard | MatchDay</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=6) }}">
+</head>
+<body>
+  <nav>
+    <div class="nav-brand">
+      <a href="{{ url_for('home') }}" class="brand">MATCHDAY ADMIN</a>
+    </div>
+    <div>
+      <ul>
+        <li><a href="{{ url_for('login') }}">Logout</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  {% include "alerts.html" %}
+
+  <main class="dashboard-container">
+    <div class="page-header">
+      <h2 class="page-title">Admin Control Center</h2>
+      <p class="page-sub">Manage teams, availability slots, fixtures, and score disputes</p>
+    </div>
+
+    <!-- Summary Stats -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
+      <div class="team-card">
+        <p class="subtitle">Captains</p>
+        <h3>{{ total_users }}</h3>
+      </div>
+      <div class="team-card">
+        <p class="subtitle">Registered Teams</p>
+        <h3>{{ total_teams }}</h3>
+      </div>
+      <div class="team-card">
+        <p class="subtitle">Open Match Posts</p>
+        <h3>{{ open_posts }}</h3>
+      </div>
+      <div class="team-card">
+        <p class="subtitle">Confirmed Fixtures</p>
+        <h3>{{ total_matches }}</h3>
+      </div>
+    </div>
+
+    <!-- Registered Teams -->
+    <section style="margin-bottom: 2.5rem;">
+      <h3>Registered Teams ({{ teams|length }})</h3>
+      {% if teams %}
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; margin-top: 0.75rem;">
+            <thead>
+              <tr style="text-align: left; border-bottom: 2px solid #e5e7eb;">
+                <th style="padding: 0.65rem;">Team</th>
+                <th style="padding: 0.65rem;">Home Area</th>
+                <th style="padding: 0.65rem;">Captain</th>
+                <th style="padding: 0.65rem;">Phone</th>
+                <th style="padding: 0.65rem;">Status</th>
+                <th style="padding: 0.65rem;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for team in teams %}
+                <tr style="border-bottom: 1px solid #e5e7eb; {% if team.is_suspended %}opacity: 0.7;{% endif %}">
+                  <td style="padding: 0.65rem;"><strong>{{ team.name }}</strong></td>
+                  <td style="padding: 0.65rem;">{{ team.home_area }}</td>
+                  <td style="padding: 0.65rem;">{{ team.captain.name }}</td>
+                  <td style="padding: 0.65rem;">{{ team.captain.phone }}</td>
+                  <td style="padding: 0.65rem;">
+                    {% if team.is_suspended %}
+                      <span style="color: #dc2626; font-weight: 600;">Suspended</span>
+                    {% else %}
+                      <span style="color: #045f1a; font-weight: 600;">Active</span>
+                    {% endif %}
+                  </td>
+                  <td style="padding: 0.65rem; display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                    <form method="POST" action="{{ url_for('admin_toggle_suspend_team', team_id=team.id) }}">
+                      <button type="submit" class="btn btn-primary"
+                              style="padding: 0.35rem 0.65rem; font-size: 0.82rem; {% if not team.is_suspended %}background: #dc2626;{% endif %}">
+                        {{ "Reinstate" if team.is_suspended else "Suspend" }}
+                      </button>
+                    </form>
+
+                    <form method="POST" action="{{ url_for('admin_generate_reset_link', user_id=team.captain.id) }}">
+                      <button type="submit" class="btn btn-primary"
+                              style="padding: 0.35rem 0.65rem; font-size: 0.82rem; background: #374151;">
+                        Reset Link
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="subtitle">No teams registered yet.</p>
+      {% endif %}
+    </section>
+
+    <!-- Recent Availability Posts -->
+    <section style="margin-bottom: 2.5rem;">
+      <h3>Recent Availability Posts</h3>
+      {% if recent_posts %}
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; margin-top: 0.75rem;">
+            <thead>
+              <tr style="text-align: left; border-bottom: 2px solid #e5e7eb;">
+                <th style="padding: 0.65rem;">Team</th>
+                <th style="padding: 0.65rem;">Match Date</th>
+                <th style="padding: 0.65rem;">Status</th>
+                <th style="padding: 0.65rem;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for post in recent_posts %}
+                <tr style="border-bottom: 1px solid #e5e7eb;">
+                  <td style="padding: 0.65rem;">{{ post.team.name }}</td>
+                  <td style="padding: 0.65rem;">{{ post.date.strftime('%d %b %Y, %H:%M') }}</td>
+                  <td style="padding: 0.65rem;">{{ post.status }}</td>
+                  <td style="padding: 0.65rem;">
+                    {% if post.status == "OPEN" %}
+                      <form method="POST" action="{{ url_for('admin_close_post', post_id=post.id) }}">
+                        <button type="submit" class="btn btn-primary" style="padding: 0.35rem 0.65rem; font-size: 0.82rem;">Close Post</button>
+                      </form>
+                    {% else %}
+                      <span class="subtitle">—</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="subtitle">No availability posts yet.</p>
+      {% endif %}
+    </section>
+
+    <!-- Confirmed Fixtures & Score Dispute Editor -->
+    <section style="margin-bottom: 2rem;">
+      <h3>Confirmed Fixtures &amp; Score Control</h3>
+      {% if recent_matches %}
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; margin-top: 0.75rem;">
+            <thead>
+              <tr style="text-align: left; border-bottom: 2px solid #e5e7eb;">
+                <th style="padding: 0.65rem;">Fixture</th>
+                <th style="padding: 0.65rem;">Date &amp; Venue</th>
+                <th style="padding: 0.65rem;">Score (Override / Set)</th>
+                <th style="padding: 0.65rem;">Fixture Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for match in recent_matches %}
+                <tr style="border-bottom: 1px solid #e5e7eb;">
+                  <td style="padding: 0.65rem;"><strong>{{ match.home_team.name }} vs {{ match.away_team.name }}</strong></td>
+                  <td style="padding: 0.65rem;">
+                    {{ match.match_date.strftime('%d %b %Y') }}<br>
+                    <span class="subtitle">{{ match.venue }}</span>
+                  </td>
+                  <td style="padding: 0.65rem;">
+                    <form method="POST" action="{{ url_for('admin_update_score', match_id=match.id) }}"
+                          style="display: flex; align-items: center; gap: 0.35rem;">
+                      <input type="number" name="home_score" min="0" required
+                             value="{{ match.home_score if match.home_score is not none else '' }}"
+                             placeholder="H" style="width: 52px; padding: 0.3rem; border: 1px solid #d1d5db; border-radius: 4px;">
+                      <span>-</span>
+                      <input type="number" name="away_score" min="0" required
+                             value="{{ match.away_score if match.away_score is not none else '' }}"
+                             placeholder="A" style="width: 52px; padding: 0.3rem; border: 1px solid #d1d5db; border-radius: 4px;">
+                      <button type="submit" class="btn btn-primary" style="padding: 0.35rem 0.65rem; font-size: 0.82rem;">Save</button>
+                    </form>
+                  </td>
+                  <td style="padding: 0.65rem;">
+                    {% if match.home_score is none and match.away_score is none %}
+                      <form method="POST" action="{{ url_for('admin_cancel_match', match_id=match.id) }}">
+                        <button type="submit" class="btn btn-primary"
+                                style="padding: 0.35rem 0.65rem; font-size: 0.82rem; background: #dc2626;">
+                          Cancel Fixture
+                        </button>
+                      </form>
+                    {% else %}
+                      <span class="subtitle">Completed</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="subtitle">No confirmed fixtures yet.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

@@ -1,4 +1,4 @@
-from flask import Flask, request, render_template, url_for,flash,redirect
+from flask import Flask, request, render_template, url_for,flash,redirect,abort
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from datetime import datetime,date
 from sqlalchemy import or_,select,func
 from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
+from functools import wraps
 
 app = Flask(__name__)
 
@@ -17,6 +18,8 @@ load_dotenv()
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///matchday.db"
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
+
+ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "").strip()
 
 # 2. Initialize the Database
 db = SQLAlchemy(app)
@@ -52,6 +55,7 @@ class Team(db.Model):
     level = db.Column(db.String(20), nullable=False)  # e.g., 'Friendly', 'Division 1'
     has_home_pitch = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, server_default=db.func.now())
+    is_suspended = db.Column(db.Boolean, default=False, nullable=False)
 
     # This is the Foreign Key connecting the Team back to the User
     captain_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
@@ -162,6 +166,163 @@ def has_open_post_on_date(team_id, target_dt):
 
     return False
 
+def admin_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if not current_user.is_authenticated or not  ADMIN_PHONE or current_user.phone != ADMIN_PHONE:
+            abort(403)
+        return f(*args,**kwargs)
+    return decorated_function
+
+
+# admin
+@app.route("/admin")
+@login_required
+@admin_required
+def admin_dashboard():
+    total_users = User.query.count()
+    total_teams = Team.query.count()
+    open_posts = AvailabilityPost.query.filter_by(status ="OPEN").count()
+    total_matches = Match.query.count()
+
+    teams = Team.query.order_by(Team.id.desc()).all()
+    open_availability_posts = (
+        AvailabilityPost.query.filter_by(status="OPEN")
+        .order_by(AvailabilityPost.date.asc())
+        .all()
+    )
+    recent_matches = Match.query.order_by(Match.match_date.desc()).limit(20).all()
+
+    return render_template(
+        "admin.html",
+        total_users = total_users,
+        total_teams = total_teams,
+        open_posts = open_posts,
+        total_matches = total_matches,
+        teams = teams,
+        recent_posts = open_availability_posts,
+        recent_matches = recent_matches
+    )
+
+# admin update score
+@app.route("/admin/match/<int:match_id>/score", methods=["POST"])
+@login_required
+@admin_required
+def admin_update_score(match_id):
+    match = db.session.get(Match, match_id)
+    if not match:
+        flash("Match not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    home_score = request.form.get("home_score", type=int)
+    away_score = request.form.get("away_score", type=int)
+
+    if home_score is None or away_score is None or home_score < 0 or away_score < 0:
+        flash("Scores must be 0 or higher.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    match.home_score = home_score
+    match.away_score = away_score
+    db.session.commit()
+
+    flash(f"Updated score: {match.home_team.name} {home_score} - {away_score} {match.away_team.name}.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+# admin cancel match
+@app.route("/admin/match/<int:match_id>/cancel", methods=["POST"])
+@login_required
+@admin_required
+def admin_cancel_match(match_id):
+    match = db.session.get(Match, match_id)
+    if not match:
+        flash("Match not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    if match.home_score is not None or match.away_score is not None:
+        flash("Cannot cancel a match that already has a recorded score.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    match_req = db.session.get(MatchRequest, match.request_id)
+    if match_req:
+        match_req.status = "CANCELLED_ADMIN"
+
+    fixture_label = f"{match.home_team.name} vs {match.away_team.name}"
+    db.session.delete(match)
+    db.session.commit()
+
+    flash(f"Cancelled fixture: {fixture_label}. Both teams' dates are now free.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/user/<int:user_id>/reset-link", methods=["POST"])
+@login_required
+@admin_required
+def admin_generate_reset_link(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        flash("Captain account not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    token = generate_reset_token(user.phone)
+    reset_url = url_for("reset_password", token=token, _external=True)
+    flash(f"Reset link for {user.name} ({user.phone}): {reset_url}", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+# admin close post
+@app.route("/admin/post/<int:post_id>/close", methods=["POST"])
+@login_required
+@admin_required
+def admin_close_post(post_id):
+    post = db.session.get(AvailabilityPost, post_id)
+    if not post:
+        flash("Availability post not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+    if post.status != "OPEN":
+        flash("That post is already closed.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    post.status = "CLOSED"
+    for req in post.match_requests:
+        if req.status == "PENDING":
+            req.status = "CANCELLED_ADMIN"
+
+    db.session.commit()
+    flash(f"closed availability post for {post.team.name}.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+# suspend/reinstate team
+@app.route("/admin/team/<int:team_id>/toggle-suspend", methods=["POST"])
+@login_required
+@admin_required
+def admin_toggle_suspend_team(team_id):
+    team = db.session.get(Team, team_id)
+    if not team:
+        flash("Team not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    team.is_suspended = not team.is_suspended
+
+    if team.is_suspended:
+        open_posts = AvailabilityPost.query.filter_by(team_id=team.id, status="OPEN").all()
+        for post in open_posts:
+            post.status = "CLOSED"
+            for req in post.match_requests:
+                if req.status == "PENDING":
+                    req.status = "CANCELLED_ADMIN"
+
+        outgoing_pending = MatchRequest.query.filter_by(requesting_team_id=team.id, status="PENDING").all()
+        for req in outgoing_pending:
+            req.status = "CANCELLED_ADMIN"
+
+        flash(f"{team.name} has been suspended and all their open posts/pending requests closed.", "success")
+    else:
+        flash(f"{team.name} has been reinstated.", "success")
+
+    db.session.commit()
+    return redirect(url_for("admin_dashboard"))
+
+
 @app.route("/")
 def home():
     today = date.today()
@@ -247,6 +408,9 @@ def login():
         if existing_user:
             password_match = check_password_hash(existing_user.password_hash, password)
             if password_match:
+                login_user(existing_user)
+                if ADMIN_PHONE and existing_user.phone == ADMIN_PHONE:
+                    return redirect(url_for("admin_dashboard"))
                 login_user(existing_user)
                 flash(f"Welcome back, {existing_user.name}!", "success")
                 return redirect(url_for("home"))
@@ -396,6 +560,10 @@ def team_posts():
             flash("You already have an open availability post for this date.", "error")
             return redirect(url_for("team_posts"))
 
+        if current_user.team.is_suspended:
+            flash("Your team account is suspended. Contact the admin for assistance.", "error")
+            return redirect(url_for("home"))
+
         post = AvailabilityPost(
             date=post_date,
             pitch_status=pitch_status,
@@ -414,6 +582,10 @@ def team_posts():
 @login_required
 def request_match(post_id):
     post = db.session.get(AvailabilityPost, post_id)
+
+    if current_user.team.is_suspended:
+        flash("Your team account is suspended. Contact the admin for assistance.", "error")
+        return redirect(url_for("home"))
 
     if not post or post.status != "OPEN":
         flash("Oops, the post is not open for requesting.", "error")
@@ -460,6 +632,7 @@ def inbox():
         return redirect(url_for("register_team"))
 
     start_of_today = datetime.combine(date.today(), datetime.min.time())
+
 
     # Only expire PENDING requests from yesterday or earlier
     expired_incoming = (
@@ -520,6 +693,10 @@ def inbox():
 @login_required
 def accept_match(request_id):
     match_req = db.session.get(MatchRequest, request_id)
+
+    if current_user.team.is_suspended:
+        flash("Your team account is suspended. Contact the admin for assistance.", "error")
+        return redirect(url_for("home"))
 
     if not match_req:
         flash("Match request not found", "error")
@@ -796,34 +973,47 @@ def edit_profile():
 @app.route("/delete_account", methods=["POST"])
 @login_required
 def delete_account():
-    user = current_user
+    # Fetch the actual User model instance instead of the LocalProxy
+    user = db.session.get(User, current_user.id)
+    if not user:
+        return redirect(url_for("login"))
+
     team = user.team
 
     if team:
         team_post_ids = [p.id for p in AvailabilityPost.query.filter_by(team_id=team.id).all()]
-        related_requests = MatchRequest.query.filter(
-            db.or_(
-                MatchRequest.requesting_team_id == team.id,
-                MatchRequest.post_id.in_(team_post_ids)
-            )
-        ).all()
 
+        request_conditions = [MatchRequest.requesting_team_id == team.id]
+        if team_post_ids:
+            request_conditions.append(MatchRequest.post_id.in_(team_post_ids))
+
+        related_requests = MatchRequest.query.filter(db.or_(*request_conditions)).all()
         related_request_ids = [r.id for r in related_requests]
 
+        # Delete matches tied to those requests OR directly to the team
+        match_conditions = [
+            Match.home_team_id == team.id,
+            Match.away_team_id == team.id
+        ]
         if related_request_ids:
-            Match.query.filter(Match.request_id.in_(related_request_ids)).delete(synchronize_session=False)
+            match_conditions.append(Match.request_id.in_(related_request_ids))
+
+        Match.query.filter(db.or_(*match_conditions)).delete(synchronize_session=False)
+
+        if related_request_ids:
             MatchRequest.query.filter(MatchRequest.id.in_(related_request_ids)).delete(synchronize_session=False)
 
         AvailabilityPost.query.filter_by(team_id=team.id).delete(synchronize_session=False)
         db.session.delete(team)
 
-    # 4. Log out and delete the user
+    # Log out first, then delete the actual User object
     logout_user()
     db.session.delete(user)
     db.session.commit()
 
-    flash("Your account and team data have been permanently deleted.","success")
+    flash("Your account and team data have been permanently deleted.", "success")
     return redirect(url_for("register"))
+
 
 # 1. Team Directory & Search Page (/teams)
 @app.route("/teams")
