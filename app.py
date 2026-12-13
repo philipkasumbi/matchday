@@ -174,6 +174,13 @@ def admin_required(f):
         return f(*args,**kwargs)
     return decorated_function
 
+@app.route("/service-worker.js")
+def service_worker():
+    response = app.send_static_file("service-worker.js")
+    response.headers["Service-worker-Allowed"] = "/"
+
+    return response
+
 
 # admin
 @app.route("/admin")
@@ -324,6 +331,7 @@ def admin_toggle_suspend_team(team_id):
 
 
 @app.route("/")
+@login_required
 def home():
     today = date.today()
     if not current_user.team:
