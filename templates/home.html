@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Dashboard</title>
-   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=4) }}">
+   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=5) }}">
      <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" integrity="sha512-..." crossorigin="anonymous" referrerpolicy="no-referrer" />
     <link rel="manifest" href="{{ url_for('static',filename='manifest.json')}}">
   </head>
@@ -89,7 +89,7 @@
             </span>
             <div class="contact-actions">
               <a href="tel:{{ opponent.captain.phone }}" class="btn-contact btn-call">Call</a>
-              <a href="https://wa.me/{{ opponent.captain.phone | replace('+', '') | replace(' ', '') }}"
+              <a href="https://wa.me/{{ ('254' ~ opponent.captain.phone[1:]) if opponent.captain.phone.startswith('0') else opponent.captain.phone.replace('+','').replace(' ','') }}"
                  target="_blank"
                  rel="noopener"
                  class="btn-contact btn-whatsapp">
@@ -173,10 +173,12 @@
 <footer class="site-footer">
   <div class="footer-inner">
     <p>MatchDay. Play. Connect. Compete.</p>
+     <a href="https://wa.me/254790553620" class="contact-admin" target="_blank"><span>Contact Admin</span><span>↗</span></a>
     <div class="footer-links">
       <a href="{{ url_for('home') }}">Dashboard</a>
       <a href="{{ url_for('search_posts') }}">Find Match</a>
       <a href="{{ url_for('inbox') }}">Inbox</a>
+
     </div>
   </div>
 </footer>

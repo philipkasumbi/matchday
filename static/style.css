@@ -1368,6 +1368,23 @@ nav ul li a:hover{
 .footer-links a:hover {
     color: #045f1a;
 }
+.contact-admin{
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.contact-admin:hover{
+    background-color: #e9ebed;
+    border-color: #d1d5da;
+    color: #343a40;
+    text-decoration: none;
+}
 
 /* History Page */
 .page-header {
